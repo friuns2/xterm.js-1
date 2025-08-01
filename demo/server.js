@@ -182,7 +182,7 @@ function startServer() {
   });
 
   const port = parseInt(process.env.PORT ?? '3000');
-  const host = os.platform() === 'win32' ? '127.0.0.1' : '0.0.0.0';
+  const host = '0.0.0.0';
 
   console.log('App listening to http://127.0.0.1:' + port);
   app.listen(port, host, 0);
