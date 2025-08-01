@@ -1508,3 +1508,9 @@ function progressButtons(): void {
   document.getElementById('progress-3').addEventListener('click', () => term.write('\x1b]9;4;3\x1b\\'));
   document.getElementById('progress-4').addEventListener('click', () => term.write('\x1b]9;4;4\x1b\\'));
 }
+
+    addDomListener(terminalContainer, 'contextmenu', (e) => {
+      e.preventDefault();
+    });
+
+    addDomListener(paddingElement, 'change', setPadding);
