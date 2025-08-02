@@ -504,6 +504,9 @@ export class MockSelectionService implements ISelectionService {
   public handleMouseDown(event: MouseEvent): void {
     throw new Error('Method not implemented.');
   }
+  public handleTouchStart(event: TouchEvent): void {
+    throw new Error('Method not implemented.');
+  }
   public isCellInSelection(x: number, y: number): boolean {
     return false;
   }
