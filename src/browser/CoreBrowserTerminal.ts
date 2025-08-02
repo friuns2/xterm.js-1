@@ -823,7 +823,7 @@ export class CoreBrowserTerminal extends CoreTerminal implements ITerminal {
       this._document!.addEventListener('touchmove', touchMoveListener, { passive: false });
       this._document!.addEventListener('touchend', touchEndListener);
 
-      return this.cancel(ev);
+      return this.cancel(simulatedMouseEvent);
     }, { passive: false }));
 
     const touchMoveListener = (ev: TouchEvent) => {
@@ -846,6 +846,7 @@ export class CoreBrowserTerminal extends CoreTerminal implements ITerminal {
       // @ts-ignore: `overrideType` is not defined on MouseEvent
       (simulatedMouseEvent as any).overrideType = 'mousemove';
       sendEvent(simulatedMouseEvent);
+      this.cancel(simulatedMouseEvent);
     };
 
     const touchEndListener = (ev: TouchEvent) => {
@@ -871,6 +872,7 @@ export class CoreBrowserTerminal extends CoreTerminal implements ITerminal {
       // Remove global touchmove and touchend handlers
       this._document!.removeEventListener('touchmove', touchMoveListener);
       this._document!.removeEventListener('touchend', touchEndListener);
+      this.cancel(simulatedMouseEvent);
     };
 
     this._register(addDisposableListener(el, 'wheel', (ev: WheelEvent) => {
