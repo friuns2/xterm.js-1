@@ -544,7 +544,12 @@ export class CoreBrowserTerminal extends CoreTerminal implements ITerminal {
     this._register(addDisposableListener(this.element, 'mousedown', (e: MouseEvent) => this._selectionService!.handleMouseDown(e)));
 
     // Add touch support for selection
-    this._register(addDisposableListener(this.element, 'touchstart', (e: TouchEvent) => this._selectionService!.handleTouchStart(e), { passive: false }));
+    this._register(addDisposableListener(this.element, 'touchstart', (e: TouchEvent) => {
+      // Always focus on touchstart to enable soft keyboard on mobile
+      this.focus();
+      // Delegate to selection service, which will decide whether to preventDefault based on gesture
+      this._selectionService!.handleTouchStart(e);
+    }, { passive: false }));
 
     // apply mouse event classes set by escape codes before terminal was attached
     if (this.coreMouseService.areMouseEventsActive) {

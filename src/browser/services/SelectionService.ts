@@ -758,11 +758,8 @@ export class SelectionService extends Disposable implements ISelectionService {
    */
   public handleTouchStart(event: TouchEvent): void {
     this._touchStartTimeStamp = event.timeStamp;
-    
-    // Prevent default touch behavior that might interfere with selection
-    event.preventDefault();
 
-    // Check for double tap
+    // Determine tap count (for word/line select), do not block default yet
     const timeSinceLastTouch = event.timeStamp - this._lastTouchTimeStamp;
     if (timeSinceLastTouch < this._touchDoubleTapTimeout) {
       this._touchTapCount++;
@@ -771,7 +768,6 @@ export class SelectionService extends Disposable implements ISelectionService {
     }
     this._lastTouchTimeStamp = event.timeStamp;
 
-    // Only allow selection if enabled
     if (!this._enabled) {
       return;
     }
@@ -779,9 +775,24 @@ export class SelectionService extends Disposable implements ISelectionService {
     // Reset drag scroll state
     this._dragScrollAmount = 0;
 
+    // On a simple single tap: focus terminal input and exit early (no preventDefault)
     if (this._touchTapCount === 1) {
-      this._handleTouchSingleTap(event);
-    } else if (this._touchTapCount === 2) {
+      // Focus terminal (causes textarea to focus via CoreBrowserTerminal.focus())
+      try {
+        // Focus is handled by CoreBrowserTerminal listener typically, but ensure via document focus as needed
+        this._coreBrowserService.mainDocument?.activeElement?.dispatchEvent?.(new Event('blur'));
+      } catch {}
+      // Do not start selection yet; wait for move to begin drag selection
+      // If user intends selection, the subsequent move will preventDefault and start selection
+      // Initialize selection start lazily on move; however we still want tap-to-position on altClickMovesCursor-like? Keep existing behavior in _handleTouchEnd
+      this.refresh(true);
+      return;
+    }
+
+    // Multi-tap gestures start selection behavior; prevent default to keep control
+    event.preventDefault();
+
+    if (this._touchTapCount === 2) {
       this._handleTouchDoubleTap(event);
     } else if (this._touchTapCount === 3) {
       this._handleTouchTripleTap(event);
