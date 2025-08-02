@@ -442,12 +442,12 @@ export class SelectionService extends Disposable implements ISelectionService {
     this._mouseDownTimeStamp = event.timeStamp;
     // If we have selection, we want the context menu on right click even if the
     // terminal is in mouse mode.
-    if (event.button === 2 && this.hasSelection) {
+    if (event.button === 0 && this.hasSelection) {
       return;
     }
 
-    // Only action the primary button
-    if (event.button !== 0) {
+    // Only action the secondary button (right click) for selection
+    if (event.button !== 2) {
       return;
     }
 
