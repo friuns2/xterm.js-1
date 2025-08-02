@@ -624,19 +624,19 @@ export class CoreBrowserTerminal extends CoreTerminal implements ITerminal {
             }
           } else {
             // according to MDN buttons only reports up to button 5 (AUX2)
-            but = ev.buttons & 1 ? CoreMouseButton.LEFT :
+            but = ev.buttons & 1 ? CoreMouseButton.RIGHT :
               ev.buttons & 4 ? CoreMouseButton.MIDDLE :
-                ev.buttons & 2 ? CoreMouseButton.RIGHT :
+                ev.buttons & 2 ? CoreMouseButton.LEFT :
                   CoreMouseButton.NONE; // fallback to NONE
           }
           break;
         case 'mouseup':
           action = CoreMouseAction.UP;
-          but = ev.button < 3 ? ev.button : CoreMouseButton.NONE;
+          but = ev.button === CoreMouseButton.LEFT ? CoreMouseButton.RIGHT : (ev.button === CoreMouseButton.RIGHT ? CoreMouseButton.LEFT : CoreMouseButton.NONE);
           break;
         case 'mousedown':
           action = CoreMouseAction.DOWN;
-          but = ev.button < 3 ? ev.button : CoreMouseButton.NONE;
+          but = ev.button === CoreMouseButton.LEFT ? CoreMouseButton.RIGHT : (ev.button === CoreMouseButton.RIGHT ? CoreMouseButton.LEFT : CoreMouseButton.NONE);
           break;
         case 'wheel':
           if (self._customWheelEventHandler && self._customWheelEventHandler(ev as WheelEvent) === false) {
