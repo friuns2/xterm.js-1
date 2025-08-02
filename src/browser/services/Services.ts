@@ -118,6 +118,7 @@ export interface ISelectionService {
   shouldForceSelection(event: MouseEvent): boolean;
   refresh(isLinuxMouseSelection?: boolean): void;
   handleMouseDown(event: MouseEvent): void;
+  handleTouchStart(event: TouchEvent): void;
   isCellInSelection(x: number, y: number): boolean;
 }
 

@@ -106,6 +106,14 @@ export class SelectionService extends Disposable implements ISelectionService {
   private _trimListener: IDisposable;
   private _workCell: CellData = new CellData();
 
+  // Touch support properties
+  private _touchMoveListener: EventListener;
+  private _touchEndListener: EventListener;
+  private _touchStartTimeStamp: number = 0;
+  private _lastTouchTimeStamp: number = 0;
+  private _touchTapCount: number = 0;
+  private readonly _touchDoubleTapTimeout: number = 300; // ms
+
   private _mouseDownTimeStamp: number = 0;
   private _oldHasSelection: boolean = false;
   private _oldSelectionStart: [number, number] | undefined = undefined;
@@ -136,6 +144,8 @@ export class SelectionService extends Disposable implements ISelectionService {
     // Init listeners
     this._mouseMoveListener = event => this._handleMouseMove(event as MouseEvent);
     this._mouseUpListener = event => this._handleMouseUp(event as MouseEvent);
+    this._touchMoveListener = event => this._handleTouchMove(event as TouchEvent);
+    this._touchEndListener = event => this._handleTouchEnd(event as TouchEvent);
     this._coreService.onUserInput(() => {
       if (this.hasSelection) {
         this.clearSelection();
@@ -402,6 +412,37 @@ export class SelectionService extends Disposable implements ISelectionService {
   }
 
   /**
+   * Gets the 0-based [x, y] buffer coordinates of the current touch event.
+   * @param event The touch event.
+   */
+  private _getTouchBufferCoords(event: TouchEvent): [number, number] | undefined {
+    // Use the first touch point for coordinate calculation
+    const touch = event.touches.length > 0 ? event.touches[0] : event.changedTouches[0];
+    if (!touch) {
+      return undefined;
+    }
+    
+    const coords = this._mouseService.getCoords(
+      { clientX: touch.clientX, clientY: touch.clientY }, 
+      this._screenElement, 
+      this._bufferService.cols, 
+      this._bufferService.rows, 
+      true
+    );
+    if (!coords) {
+      return undefined;
+    }
+
+    // Convert to 0-based
+    coords[0]--;
+    coords[1]--;
+
+    // Convert viewport coords to buffer coords
+    coords[1] += this._bufferService.buffer.ydisp;
+    return coords;
+  }
+
+  /**
    * Gets the amount the viewport should be scrolled based on how far out of the
    * terminal the mouse is.
    * @param event The mouse event.
@@ -442,12 +483,12 @@ export class SelectionService extends Disposable implements ISelectionService {
     this._mouseDownTimeStamp = event.timeStamp;
     // If we have selection, we want the context menu on right click even if the
     // terminal is in mouse mode.
-    if (event.button === 0 && this.hasSelection) {
+    if (event.button === 2 && this.hasSelection) {
       return;
     }
 
-    // Only action the secondary button (right click) for selection
-    if (event.button !== 2) {
+    // Only action the primary button
+    if (event.button !== 0) {
       return;
     }
 
@@ -698,22 +739,284 @@ export class SelectionService extends Disposable implements ISelectionService {
     this._removeMouseDownListeners();
 
     if (this.selectionText.length <= 1 && timeElapsed < ALT_CLICK_MOVE_CURSOR_TIME && event.altKey && this._optionsService.rawOptions.altClickMovesCursor) {
-      if (this._bufferService.buffer.ybase === this._bufferService.buffer.ydisp) {
-        const coordinates = this._mouseService.getCoords(
-          event,
-          this._element,
-          this._bufferService.cols,
-          this._bufferService.rows,
-          false
-        );
-        if (coordinates && coordinates[0] !== undefined && coordinates[1] !== undefined) {
-          const sequence = moveToCellSequence(coordinates[0] - 1, coordinates[1] - 1, this._bufferService, this._coreService.decPrivateModes.applicationCursorKeys);
-          this._coreService.triggerDataEvent(sequence, true);
+      const coords = this._getMouseBufferCoords(event);
+      if (coords) {
+        this._onRequestScrollLines.fire({
+          amount: coords[1] - this._bufferService.buffer.y,
+          suppressScrollEvent: false
+        });
+        this._coreService.triggerDataEvent(moveToCellSequence(coords[0], coords[1], this._bufferService, this._coreService.decPrivateModes.applicationCursorKeys), true);
+      }
+    }
+
+    this._onSelectionChange.fire();
+  }
+
+  /**
+   * Handles the touchstart event, setting up for a new touch-based selection.
+   * @param event The touchstart event.
+   */
+  public handleTouchStart(event: TouchEvent): void {
+    this._touchStartTimeStamp = event.timeStamp;
+    
+    // Prevent default touch behavior that might interfere with selection
+    event.preventDefault();
+
+    // Check for double tap
+    const timeSinceLastTouch = event.timeStamp - this._lastTouchTimeStamp;
+    if (timeSinceLastTouch < this._touchDoubleTapTimeout) {
+      this._touchTapCount++;
+    } else {
+      this._touchTapCount = 1;
+    }
+    this._lastTouchTimeStamp = event.timeStamp;
+
+    // Only allow selection if enabled
+    if (!this._enabled) {
+      return;
+    }
+
+    // Reset drag scroll state
+    this._dragScrollAmount = 0;
+
+    if (this._touchTapCount === 1) {
+      this._handleTouchSingleTap(event);
+    } else if (this._touchTapCount === 2) {
+      this._handleTouchDoubleTap(event);
+    } else if (this._touchTapCount === 3) {
+      this._handleTouchTripleTap(event);
+    }
+
+    this._addTouchDownListeners();
+    this.refresh(true);
+  }
+
+  /**
+   * Handles a single touch tap, starting a new selection.
+   * @param event The touch event.
+   */
+  private _handleTouchSingleTap(event: TouchEvent): void {
+    this._model.selectionStartLength = 0;
+    this._model.isSelectAllActive = false;
+    this._activeSelectionMode = SelectionMode.NORMAL;
+
+    // Initialize the new selection
+    this._model.selectionStart = this._getTouchBufferCoords(event);
+    if (!this._model.selectionStart) {
+      return;
+    }
+    this._model.selectionEnd = undefined;
+
+    // Ensure the line exists
+    const line = this._bufferService.buffer.lines.get(this._model.selectionStart[1]);
+    if (!line) {
+      return;
+    }
+
+    // Return early if the touch event is not in the buffer
+    if (line.length === this._model.selectionStart[0]) {
+      return;
+    }
+
+    // If the touch is over the second half of a wide character, adjust the
+    // selection to cover the whole character
+    if (line.hasWidth(this._model.selectionStart[0]) === 0) {
+      this._model.selectionStart[0]++;
+    }
+  }
+
+  /**
+   * Handles a double touch tap, selecting the current word.
+   * @param event The touch event.
+   */
+  private _handleTouchDoubleTap(event: TouchEvent): void {
+    if (this._selectWordAtTouchCursor(event, true)) {
+      this._activeSelectionMode = SelectionMode.WORD;
+    }
+  }
+
+  /**
+   * Handles a triple touch tap, selecting the current line.
+   * @param event The touch event.
+   */
+  private _handleTouchTripleTap(event: TouchEvent): void {
+    const coords = this._getTouchBufferCoords(event);
+    if (coords) {
+      this._activeSelectionMode = SelectionMode.LINE;
+      this._selectLineAt(coords[1]);
+    }
+  }
+
+  /**
+   * Selects word at the current touch event coordinates.
+   * @param event The touch event.
+   * @param allowWhitespaceOnlySelection Whether to allow selections that contain only whitespace.
+   */
+  private _selectWordAtTouchCursor(event: TouchEvent, allowWhitespaceOnlySelection: boolean): boolean {
+    // Check if there is a link under the cursor first and select that if so
+    const range = this._linkifier.currentLink?.link?.range;
+    if (range) {
+      this._model.selectionStart = [range.start.x - 1, range.start.y - 1];
+      this._model.selectionStartLength = getRangeLength(range, this._bufferService.cols);
+      this._model.selectionEnd = undefined;
+      return true;
+    }
+
+    const coords = this._getTouchBufferCoords(event);
+    if (coords) {
+      this._selectWordAt(coords, allowWhitespaceOnlySelection);
+      this._model.selectionEnd = undefined;
+      return true;
+    }
+    return false;
+  }
+
+  /**
+   * Adds listeners when touch is initiated.
+   */
+  private _addTouchDownListeners(): void {
+    // Listen on the document so that dragging outside of viewport works
+    if (this._screenElement.ownerDocument) {
+      this._screenElement.ownerDocument.addEventListener('touchmove', this._touchMoveListener, { passive: false });
+      this._screenElement.ownerDocument.addEventListener('touchend', this._touchEndListener);
+    }
+    this._dragScrollIntervalTimer = this._coreBrowserService.window.setInterval(() => this._dragScroll(), DRAG_SCROLL_INTERVAL);
+  }
+
+  /**
+   * Removes the listeners that are registered when touch is initiated.
+   */
+  private _removeTouchDownListeners(): void {
+    if (this._screenElement.ownerDocument) {
+      this._screenElement.ownerDocument.removeEventListener('touchmove', this._touchMoveListener);
+      this._screenElement.ownerDocument.removeEventListener('touchend', this._touchEndListener);
+    }
+    this._coreBrowserService.window.clearInterval(this._dragScrollIntervalTimer);
+    this._dragScrollIntervalTimer = undefined;
+  }
+
+  /**
+   * Handles the touchmove event when touch is active, recording the
+   * end of the selection and refreshing the selection.
+   * @param event The touchmove event.
+   */
+  private _handleTouchMove(event: TouchEvent): void {
+    // Prevent default touch behavior
+    event.preventDefault();
+
+    // If the touchmove listener is active it means that a selection is
+    // currently being made, we should stop propagation to prevent touch events
+    // to be sent to the pty.
+    event.stopImmediatePropagation();
+
+    // Do nothing if there is no selection start
+    if (!this._model.selectionStart) {
+      return;
+    }
+
+    // Record the previous position so we know whether to redraw the selection
+    const previousSelectionEnd = this._model.selectionEnd ? [this._model.selectionEnd[0], this._model.selectionEnd[1]] : null;
+
+    // Set the initial selection end based on the touch coordinates
+    this._model.selectionEnd = this._getTouchBufferCoords(event);
+    if (!this._model.selectionEnd) {
+      this.refresh(true);
+      return;
+    }
+
+    // Select the entire line if line select mode is active.
+    if (this._activeSelectionMode === SelectionMode.LINE) {
+      if (this._model.selectionEnd[1] < this._model.selectionStart[1]) {
+        this._model.selectionEnd[0] = 0;
+      } else {
+        this._model.selectionEnd[0] = this._bufferService.cols;
+      }
+    } else if (this._activeSelectionMode === SelectionMode.WORD) {
+      this._selectToWordAt(this._model.selectionEnd);
+    }
+
+    // Determine the amount of scrolling that will happen.
+    this._dragScrollAmount = this._getTouchEventScrollAmount(event);
+
+    // If the cursor was above or below the viewport, make sure it's at the
+    // start or end of the viewport respectively. This should only happen when
+    // NOT in column select mode.
+    if (this._activeSelectionMode !== SelectionMode.COLUMN) {
+      if (this._dragScrollAmount > 0) {
+        this._model.selectionEnd[0] = this._bufferService.cols;
+      } else if (this._dragScrollAmount < 0) {
+        this._model.selectionEnd[0] = 0;
+      }
+    }
+
+    // If the character is a wide character include the cell to the right in the
+    // selection. Note that selections at the very end of the line will never
+    // have a character.
+    const buffer = this._bufferService.buffer;
+    if (this._model.selectionEnd[1] < buffer.lines.length) {
+      const line = buffer.lines.get(this._model.selectionEnd[1]);
+      if (line && line.hasWidth(this._model.selectionEnd[0]) === 0) {
+        if (this._model.selectionEnd[0] < this._bufferService.cols) {
+          this._model.selectionEnd[0]++;
         }
       }
-    } else {
-      this._fireEventIfSelectionChanged();
     }
+
+    // Only draw here if the selection changes.
+    if (!previousSelectionEnd ||
+      previousSelectionEnd[0] !== this._model.selectionEnd[0] ||
+      previousSelectionEnd[1] !== this._model.selectionEnd[1]) {
+      this.refresh(true);
+    }
+  }
+
+  /**
+   * Gets the amount the viewport should be scrolled based on how far out of the
+   * terminal the touch is.
+   * @param event The touch event.
+   */
+  private _getTouchEventScrollAmount(event: TouchEvent): number {
+    const touch = event.touches.length > 0 ? event.touches[0] : event.changedTouches[0];
+    if (!touch) {
+      return 0;
+    }
+
+    let offset = getCoordsRelativeToElement(this._coreBrowserService.window, touch, this._screenElement)[1];
+    const terminalHeight = this._renderService.dimensions.css.canvas.height;
+    if (offset >= 0 && offset <= terminalHeight) {
+      return 0;
+    }
+    if (offset > terminalHeight) {
+      offset -= terminalHeight;
+    }
+
+    offset = Math.min(Math.max(offset, -DRAG_SCROLL_MAX_THRESHOLD), DRAG_SCROLL_MAX_THRESHOLD);
+    offset /= DRAG_SCROLL_MAX_THRESHOLD;
+    return (offset / Math.abs(offset)) + Math.round(offset * (DRAG_SCROLL_MAX_SPEED - 1));
+  }
+
+  /**
+   * Handles the touchend event, removing the touch listeners.
+   * @param event The touchend event.
+   */
+  private _handleTouchEnd(event: TouchEvent): void {
+    const timeElapsed = event.timeStamp - this._touchStartTimeStamp;
+
+    this._removeTouchDownListeners();
+
+    // If this was a very short touch without movement, it might be a tap to position cursor
+    if (this.selectionText.length <= 1 && timeElapsed < ALT_CLICK_MOVE_CURSOR_TIME && this._touchTapCount === 1) {
+      const coords = this._getTouchBufferCoords(event);
+      if (coords && this._optionsService.rawOptions.altClickMovesCursor) {
+        this._onRequestScrollLines.fire({
+          amount: coords[1] - this._bufferService.buffer.y,
+          suppressScrollEvent: false
+        });
+        this._coreService.triggerDataEvent(moveToCellSequence(coords[0], coords[1], this._bufferService, this._coreService.decPrivateModes.applicationCursorKeys), true);
+      }
+    }
+
+    this._onSelectionChange.fire();
   }
 
   private _fireEventIfSelectionChanged(): void {

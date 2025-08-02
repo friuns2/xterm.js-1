@@ -543,6 +543,9 @@ export class CoreBrowserTerminal extends CoreTerminal implements ITerminal {
     this._register(this._instantiationService.createInstance(BufferDecorationRenderer, this.screenElement));
     this._register(addDisposableListener(this.element, 'mousedown', (e: MouseEvent) => this._selectionService!.handleMouseDown(e)));
 
+    // Add touch support for selection
+    this._register(addDisposableListener(this.element, 'touchstart', (e: TouchEvent) => this._selectionService!.handleTouchStart(e), { passive: false }));
+
     // apply mouse event classes set by escape codes before terminal was attached
     if (this.coreMouseService.areMouseEventsActive) {
       this._selectionService.disable();
@@ -794,86 +797,6 @@ export class CoreBrowserTerminal extends CoreTerminal implements ITerminal {
 
       return this.cancel(ev);
     }));
-
-    this._register(addDisposableListener(el, 'touchstart', (ev: TouchEvent) => {
-      // Prevent default touch behavior that might interfere with selection
-      ev.preventDefault();
-      this.focus();
-
-      // Simulate a mousedown event
-      const simulatedMouseEvent: MouseEvent = new MouseEvent('mousedown', {
-        bubbles: true,
-        cancelable: true,
-        view: window,
-        button: 0, // Assume left button for touch
-        clientX: ev.changedTouches[0].clientX,
-        clientY: ev.changedTouches[0].clientY,
-        detail: 1, // Assume single click for now
-        ctrlKey: ev.ctrlKey,
-        altKey: ev.altKey,
-        shiftKey: ev.shiftKey,
-        metaKey: ev.metaKey
-      });
-      // Disabling rule because `overrideType` is not defined in MouseEvent
-      // @ts-ignore: `overrideType` is not defined on MouseEvent
-      (simulatedMouseEvent as any).overrideType = 'mousedown';
-      sendEvent(simulatedMouseEvent);
-
-      // Register additional global handlers for touchmove and touchend
-      this._document!.addEventListener('touchmove', touchMoveListener, { passive: false });
-      this._document!.addEventListener('touchend', touchEndListener);
-
-      return this.cancel(simulatedMouseEvent);
-    }, { passive: false }));
-
-    const touchMoveListener = (ev: TouchEvent) => {
-      ev.preventDefault();
-      const simulatedMouseEvent: MouseEvent = new MouseEvent('mousemove', {
-        bubbles: true,
-        cancelable: true,
-        view: window,
-        button: 0, // Assume left button for touch
-        clientX: ev.changedTouches[0].clientX,
-        clientY: ev.changedTouches[0].clientY,
-        detail: 0, // No click for move
-        ctrlKey: ev.ctrlKey,
-        altKey: ev.altKey,
-        shiftKey: ev.shiftKey,
-        metaKey: ev.metaKey,
-        buttons: 1 // Indicate button is pressed during drag
-      });
-      // Disabling rule because `overrideType` is not defined in MouseEvent
-      // @ts-ignore: `overrideType` is not defined on MouseEvent
-      (simulatedMouseEvent as any).overrideType = 'mousemove';
-      sendEvent(simulatedMouseEvent);
-      this.cancel(simulatedMouseEvent);
-    };
-
-    const touchEndListener = (ev: TouchEvent) => {
-      ev.preventDefault();
-      const simulatedMouseEvent: MouseEvent = new MouseEvent('mouseup', {
-        bubbles: true,
-        cancelable: true,
-        view: window,
-        button: 0, // Assume left button for touch
-        clientX: ev.changedTouches[0].clientX,
-        clientY: ev.changedTouches[0].clientY,
-        detail: 1, // Assume single click for now
-        ctrlKey: ev.ctrlKey,
-        altKey: ev.altKey,
-        shiftKey: ev.shiftKey,
-        metaKey: ev.metaKey
-      });
-      // Disabling rule because `overrideType` is not defined in MouseEvent
-      // @ts-ignore: `overrideType` is not defined on MouseEvent
-      (simulatedMouseEvent as any).overrideType = 'mouseup';
-      sendEvent(simulatedMouseEvent);
-
-      // Remove global touchmove and touchend handlers
-      this._document!.removeEventListener('touchmove', touchMoveListener);
-      this._document!.removeEventListener('touchend', touchEndListener);
-      this.cancel(simulatedMouseEvent);
-    };
 
     this._register(addDisposableListener(el, 'wheel', (ev: WheelEvent) => {
       // do nothing, if app side handles wheel itself
