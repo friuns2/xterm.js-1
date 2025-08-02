@@ -632,11 +632,11 @@ export class CoreBrowserTerminal extends CoreTerminal implements ITerminal {
           break;
         case 'mouseup':
           action = CoreMouseAction.UP;
-          but = ev.button === CoreMouseButton.LEFT ? CoreMouseButton.RIGHT : (ev.button === CoreMouseButton.RIGHT ? CoreMouseButton.LEFT : CoreMouseButton.NONE);
+          but = ev.button < 3 ? ev.button : CoreMouseButton.NONE;
           break;
         case 'mousedown':
           action = CoreMouseAction.DOWN;
-          but = ev.button === CoreMouseButton.LEFT ? CoreMouseButton.RIGHT : (ev.button === CoreMouseButton.RIGHT ? CoreMouseButton.LEFT : CoreMouseButton.NONE);
+          but = ev.button < 3 ? ev.button : CoreMouseButton.NONE;
           break;
         case 'wheel':
           if (self._customWheelEventHandler && self._customWheelEventHandler(ev as WheelEvent) === false) {
